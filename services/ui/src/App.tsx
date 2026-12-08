@@ -251,15 +251,17 @@ export default function App() {
             />
             AI Worker
           </span>
-          <a
-            href="http://localhost:3001"
-            target="_blank"
-            rel="noreferrer"
-            className="btn-sm"
-            style={{ textDecoration: "none" }}
-          >
-            BullBoard UI ↗
-          </a>
+          {window.location.hostname === "localhost" && (
+            <a
+              href="http://localhost:3001"
+              target="_blank"
+              rel="noreferrer"
+              className="btn-sm"
+              style={{ textDecoration: "none" }}
+            >
+              BullBoard UI ↗
+            </a>
+          )}
         </div>
       </header>
 
