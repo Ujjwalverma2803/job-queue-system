@@ -22,7 +22,7 @@ def generate_json(
     Returns (parsed_json, usage_metadata).
     Falls back to deterministic demo output when GEMINI_API_KEY is not set.
     """
-    model_name = model or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    model_name = model or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     client = _get_gemini_client()
 
     if client is None:
