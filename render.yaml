@@ -2,15 +2,17 @@ services:
   - type: web
     name: job-queue-api
     runtime: node
-    rootDir: services/api
-    buildCommand: npm install && npm run build
-    startCommand: npm start
+    rootDir: .
+    buildCommand: cd services/ui && npm install && npm run build && cd ../api && npm install && npm run build && mkdir -p public && cp -r ../ui/dist/* public/
+    startCommand: cd services/api && npm start
     envVars:
       - key: DATABASE_URL
         sync: false
       - key: REDIS_URL
         sync: false
       - key: JWT_SECRET
+        sync: false
+      - key: AI_WORKER_URL
         sync: false
       - key: NODE_ENV
         value: production
@@ -30,7 +32,27 @@ services:
         sync: false
       - key: REDIS_URL
         sync: false
+      - key: AI_WORKER_URL
+        sync: false
       - key: NODE_ENV
         value: production
       - key: WORKER_CONCURRENCY
         value: 5
+
+  - type: web
+    name: job-queue-ai-worker
+    runtime: python
+    rootDir: services/ai-worker
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: LANGFUSE_PUBLIC_KEY
+        sync: false
+      - key: LANGFUSE_SECRET_KEY
+        sync: false

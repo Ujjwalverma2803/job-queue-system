@@ -2,15 +2,16 @@ import { Router, Response } from "express";
 import { v4 as uuidv4 } from "uuid";
 import { authenticate, AuthRequest } from "../middleware/auth";
 import { createRateLimiter } from "../middleware/rateLimit";
-import { emailQueue, imageQueue, reportQueue } from "../config/queue";
+import { emailQueue, imageQueue, reportQueue, aiReportQueue } from "../config/queue";
 import pool from "../config/db";
+import { createRedisSubscriber } from "../config/redis";
 import logger from "../utils/logger";
 
 const router = Router();
 const rateLimiter = createRateLimiter();
 
 type Priority = "high" | "medium" | "low";
-type JobType = "email" | "image" | "report";
+type JobType = "email" | "image" | "report" | "ai_report";
 
 const PRIORITY_MAP: Record<Priority, number> = {
   high: 1,
@@ -26,6 +27,8 @@ const getQueue = (type: JobType) => {
       return imageQueue;
     case "report":
       return reportQueue;
+    case "ai_report":
+      return aiReportQueue;
   }
 };
 
@@ -45,7 +48,7 @@ router.post(
       return;
     }
 
-    const validTypes: JobType[] = ["email", "image", "report"];
+    const validTypes: JobType[] = ["email", "image", "report", "ai_report"];
     if (!validTypes.includes(type)) {
       res.status(400).json({
         error: "Invalid job type",
@@ -260,6 +263,155 @@ router.get(
     } catch (err) {
       logger.error(`Stats error: ${err}`);
       res.status(500).json({ error: "Failed to get stats" });
+    }
+  },
+);
+
+// POST /jobs/:id/retry — Re-queue a failed or cancelled job (DLQ recovery)
+router.post(
+  "/jobs/:id/retry",
+  authenticate,
+  async (req: AuthRequest, res: Response): Promise<void> => {
+    const { id } = req.params;
+
+    try {
+      const existing = await pool.query("SELECT * FROM jobs WHERE id = $1", [
+        id,
+      ]);
+
+      if (existing.rows.length === 0) {
+        res.status(404).json({ error: "Job not found" });
+        return;
+      }
+
+      const job = existing.rows[0];
+      if (!["failed", "cancelled"].includes(job.status)) {
+        res.status(400).json({
+          error: `Only failed or cancelled jobs can be retried (current status: ${job.status})`,
+        });
+        return;
+      }
+
+      await pool.query(
+        `UPDATE jobs SET
+         status = 'pending',
+         error = NULL,
+         failed_at = NULL,
+         started_at = NULL,
+         completed_at = NULL
+         WHERE id = $1`,
+        [id],
+      );
+
+      const queue = getQueue(job.type as JobType);
+      await queue.add(
+        {
+          jobId: job.id,
+          type: job.type,
+          payload: job.payload,
+          userId: req.user?.id,
+        },
+        {
+          priority: PRIORITY_MAP[(job.priority as Priority) || "medium"],
+          attempts: 3,
+          backoff: { type: "exponential", delay: 2000 },
+        },
+      );
+
+      logger.info(`Job ${id} re-queued for retry`);
+      res.json({ message: "Job re-queued successfully", job_id: id });
+    } catch (err) {
+      logger.error(`Retry job error: ${err}`);
+      res.status(500).json({ error: "Failed to retry job" });
+    }
+  },
+);
+
+// GET /jobs/:id/stream — Server-Sent Events (SSE) for live AI agent progress
+router.get(
+  "/jobs/:id/stream",
+  authenticate,
+  async (req: AuthRequest, res: Response): Promise<void> => {
+    const { id } = req.params;
+
+    res.setHeader("Content-Type", "text/event-stream");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+    res.flushHeaders?.();
+
+    const sendEvent = (data: Record<string, unknown>) => {
+      res.write(`data: ${JSON.stringify(data)}\n\n`);
+    };
+
+    try {
+      const existing = await pool.query("SELECT * FROM jobs WHERE id = $1", [
+        id,
+      ]);
+      if (existing.rows.length === 0) {
+        sendEvent({ stage: "error", message: "Job not found" });
+        res.end();
+        return;
+      }
+
+      const job = existing.rows[0];
+      sendEvent({
+        stage: job.status,
+        job_id: job.id,
+        type: job.type,
+        message: `Current job status: ${job.status}`,
+        result: job.result,
+        error: job.error,
+        timestamp: new Date().toISOString(),
+      });
+
+      if (job.status === "completed" || job.status === "failed") {
+        res.end();
+        return;
+      }
+
+      const subscriber = createRedisSubscriber();
+      const channel = `job:${id}:events`;
+      let closed = false;
+
+      const cleanup = async () => {
+        if (closed) return;
+        closed = true;
+        clearInterval(keepAlive);
+        try {
+          await subscriber.unsubscribe(channel);
+          await subscriber.quit();
+        } catch {
+          subscriber.disconnect();
+        }
+        res.end();
+      };
+
+      const keepAlive = setInterval(() => {
+        if (!closed) {
+          res.write(": keepalive\n\n");
+        }
+      }, 15000);
+
+      subscriber.on("message", (_chan: string, message: string) => {
+        try {
+          const parsed = JSON.parse(message);
+          sendEvent(parsed);
+          if (parsed.stage === "completed" || parsed.stage === "failed") {
+            void cleanup();
+          }
+        } catch {
+          sendEvent({ stage: "info", message });
+        }
+      });
+
+      await subscriber.subscribe(channel);
+      req.on("close", () => {
+        void cleanup();
+      });
+    } catch (err) {
+      logger.error(`SSE stream error for job ${id}: ${err}`);
+      sendEvent({ stage: "error", message: "Stream failed" });
+      res.end();
     }
   },
 );

@@ -5,3 +5,7 @@ dist/
 .DS_Store
 coverage/
 .nyc_output/
+.venv/
+__pycache__/
+.pytest_cache/
+public/

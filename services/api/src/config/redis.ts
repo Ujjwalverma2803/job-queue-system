@@ -39,5 +39,24 @@ redis.on("error", (err) => {
   logger.error(`Redis error: ${err.message}`);
 });
 
+export function createRedisSubscriber(): Redis {
+  if (isSSL) {
+    const url = new URL(redisUrl);
+    return new IORedis({
+      host: url.hostname,
+      port: parseInt(url.port) || 6379,
+      password: decodeURIComponent(url.password),
+      username: url.username || "default",
+      tls: { rejectUnauthorized: false },
+      maxRetriesPerRequest: null,
+      enableReadyCheck: false,
+    });
+  }
+  return new IORedis(redisUrl, {
+    maxRetriesPerRequest: null,
+    enableReadyCheck: false,
+  });
+}
+
 export { redis };
 export default redis;

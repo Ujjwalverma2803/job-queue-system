@@ -1,32 +1,33 @@
-# Distributed Job Queue System
+# Distributed Job Queue System (Polyglot AI Edition)
 
-A production-grade distributed job queue system built with Node.js, TypeScript, Bull, Redis, and PostgreSQL. Features priority queuing, exponential backoff retry, dead letter queue, tiered rate limiting, and full job lifecycle management.
+A production-grade distributed job queue system built with **Node.js, TypeScript, Bull, Redis, PostgreSQL**, and a **Python FastAPI + LangGraph AI Worker** with a **React + SSE Observability Dashboard**. Features priority queuing, exponential backoff retry, dead letter queue, tiered rate limiting, stateful LangGraph agents (`Plan → Execute → Verify`) with PostgreSQL checkpointing, and live Server-Sent Events (SSE) streaming.
 
 ## Live Demo
 
-- **API Service:** https://job-queue-api-wuz7.onrender.com
+- **Dashboard & API Service:** https://job-queue-api-wuz7.onrender.com
 - **API Health:** https://job-queue-api-wuz7.onrender.com/health
 
 ---
 
-## Architecture
+## Polyglot Architecture
 ```
-Client Request
-      ↓
-Express API (Port 3000)
-      ↓
-API Key Authentication
-      ↓
-Tier-based Rate Limiter
-      ↓
-Bull Queue (Redis broker)
-      ↓ ↓
-PostgreSQL Worker Service
-(job stored) (job processed)
-      ↓
-Result stored in PostgreSQL
-      ↓
-Client polls GET /api/jobs/:id
+[React Dashboard UI (:5173)]
+       │  POST /api/jobs  +  GET /api/jobs/:id/stream (SSE)
+       ▼
+[Node.js / TypeScript API (:3000)]
+  ├── API Key Auth & Tiered RBAC (free vs premium)
+  ├── Redis Sliding-Window Rate Limiter
+  └── Bull Priority Queues (email, image, report, ai_report)
+       │
+       ▼
+[Node.js Bull Worker (:3002)]
+  ├── Exponential Backoff Retries (3 attempts) & DLQ
+  └── Dispatches ai_report jobs via HTTP ──▶ [Python FastAPI + LangGraph AI Worker (:8000)]
+                                                 ├── State Machine: Plan → Execute → Verify
+                                                 ├── PostgreSQL Checkpointer (Resumable state)
+                                                 ├── Tools: Web Search & URL Fetch
+                                                 ├── Redis Pub/Sub (Streams live SSE events)
+                                                 └── Optional Langfuse Tracing + Pytest Evals
 ```
 
 ---
@@ -35,14 +36,15 @@ Client polls GET /api/jobs/:id
 
 - Priority queues — high, medium, low
 - Exponential backoff retry — 3 attempts with 2s, 4s, 8s delays
-- Dead letter queue for exhausted failed jobs
-- Tiered rate limiting — free 20 req/min, premium 200 req/min
-- High priority jobs restricted to premium tier only
-- Real-time job status tracking via PostgreSQL
-- Three job types — email, image processing, report generation
-- Full job lifecycle — pending, active, completed, failed, cancelled
-- Independent API and worker microservices
-- Fully containerized with Docker Compose
+- Dead letter queue (DLQ) with one-click `POST /api/jobs/:id/retry` recovery
+- Tiered rate limiting & high-priority gating (`premium` tier only)
+- **Polyglot AI Worker (`ai_report`)** — Python FastAPI + LangGraph (`Plan → Execute → Verify`) with Gemini structured outputs (and deterministic Demo Fallback when `GEMINI_API_KEY` is omitted)
+- **PostgreSQL Checkpointing** — resumable LangGraph agent state stored in Postgres
+- **Live SSE Streaming** — real-time node-by-node progress via Redis Pub/Sub (`GET /api/jobs/:id/stream`)
+- **Observability Dashboard UI** — React control plane to submit jobs, watch live agent steps, inspect results, and retry DLQ jobs
+- **Automated Eval Suite** — `pytest evals/test_agent.py` for schema and retry verification
+- Four job types — `ai_report`, `report`, `image`, `email`
+- Fully containerized with Docker Compose (`api`, `worker`, `ai-worker`, `ui`, `postgres`, `redis`, `bullboard`)
 
 ---
 
@@ -50,14 +52,13 @@ Client polls GET /api/jobs/:id
 
 | Component | Technology |
 |---|---|
-| Language | Node.js + TypeScript |
-| Framework | Express |
-| Queue | Bull (Redis-backed) |
-| Message Broker | Redis (Upstash in production) |
-| Database | PostgreSQL (Supabase in production) |
-| Deployment | Render |
-| Containers | Docker + Docker Compose |
-| CI/CD | GitHub Actions |
+| API & Queue Control Plane | Node.js, TypeScript, Express, Bull |
+| AI Worker & Agent | Python 3.12, FastAPI, LangGraph, Gemini API |
+| Frontend Dashboard | React, TypeScript, Vite |
+| Message Broker & Streaming | Redis (Bull queues, Sliding-Window Rate Limit, Pub/Sub SSE) |
+| Database & Checkpointer | PostgreSQL (`jobs`, `users`, LangGraph checkpoints) |
+| Observability & Evals | Langfuse (optional), Pytest, BullBoard |
+| Deployment | Render, Docker + Docker Compose, GitHub Actions |
 
 ---
 
@@ -65,10 +66,12 @@ Client polls GET /api/jobs/:id
 
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
-| GET | /health | None | Health check |
-| POST | /api/jobs | API Key | Submit a new job |
+| GET | /health | None | Health check (Postgres, Redis, AI Worker) |
+| POST | /api/jobs | API Key | Submit a new job (`ai_report`, `report`, `image`, `email`) |
 | GET | /api/jobs | API Key | List all jobs with filters |
 | GET | /api/jobs/:id | API Key | Get job status and result |
+| GET | /api/jobs/:id/stream | API Key / `?api_key=` | Live SSE stream of job & LangGraph node progress |
+| POST | /api/jobs/:id/retry | API Key | Re-queue a failed/cancelled job from DLQ |
 | DELETE | /api/jobs/:id | API Key | Cancel a pending job |
 | GET | /api/stats | API Key | Queue statistics breakdown |
 

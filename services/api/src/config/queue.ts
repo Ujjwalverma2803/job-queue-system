@@ -39,11 +39,13 @@ const queueOptions: Bull.QueueOptions = {
 export const emailQueue = new Bull("email", queueOptions);
 export const imageQueue = new Bull("image", queueOptions);
 export const reportQueue = new Bull("report", queueOptions);
+export const aiReportQueue = new Bull("ai_report", queueOptions);
 
 const queues: Record<string, Bull.Queue> = {
   email: emailQueue,
   image: imageQueue,
   report: reportQueue,
+  ai_report: aiReportQueue,
 };
 
 export default queues;

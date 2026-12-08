@@ -16,7 +16,9 @@ export async function authenticate(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
-  const apiKey = req.headers["x-api-key"] as string;
+  const apiKey =
+    (req.headers["x-api-key"] as string) ||
+    (req.query.api_key as string);
 
   if (!apiKey) {
     res.status(401).json({

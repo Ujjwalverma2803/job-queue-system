@@ -5,11 +5,18 @@ import dotenv from "dotenv";
 dotenv.config();
 
 import express from "express";
-import { emailQueue, imageQueue, reportQueue } from "./config/queue";
+import {
+  emailQueue,
+  imageQueue,
+  reportQueue,
+  aiReportQueue,
+} from "./config/queue";
 import { processEmail } from "./processors/emailProcessor";
 import { processImage } from "./processors/imageProcessor";
 import { processReport } from "./processors/reportProcessor";
+import { processAiReport } from "./processors/aiReportProcessor";
 import pool from "./config/db";
+import redis from "./config/redis";
 import logger from "./utils/logger";
 
 const CONCURRENCY = parseInt(process.env.WORKER_CONCURRENCY || "5");
@@ -27,8 +34,12 @@ reportQueue.process(CONCURRENCY, async (job) => {
   return await processReport(job);
 });
 
+aiReportQueue.process(CONCURRENCY, async (job) => {
+  return await processAiReport(job);
+});
+
 // Queue event handlers
-[emailQueue, imageQueue, reportQueue].forEach((queue) => {
+[emailQueue, imageQueue, reportQueue, aiReportQueue].forEach((queue) => {
   queue.on("completed", (job) => {
     logger.info(`Job ${job.id} completed in queue ${queue.name}`);
   });
@@ -57,6 +68,16 @@ reportQueue.process(CONCURRENCY, async (job) => {
         logger.error(
           `Job ${job.data.jobId} moved to dead letter — all attempts exhausted`,
         );
+        await redis.publish(
+          `job:${job.data.jobId}:events`,
+          JSON.stringify({
+            job_id: job.data.jobId,
+            stage: "failed",
+            message: `Job failed after ${job.opts.attempts || 3} attempts: ${err.message}`,
+            error: err.message,
+            timestamp: new Date().toISOString(),
+          }),
+        );
       } else {
         logger.info(
           `Job ${job.data.jobId} will retry — attempt ${job.attemptsMade} of ${job.opts.attempts}`,
@@ -80,7 +101,7 @@ app.get("/health", async (_req, res) => {
     res.json({
       status: "ok",
       service: "job-queue-worker",
-      queues: ["email", "image", "report"],
+      queues: ["email", "image", "report", "ai_report"],
       concurrency: CONCURRENCY,
     });
   } catch (err: any) {

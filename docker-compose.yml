@@ -41,6 +41,8 @@ services:
       dockerfile: Dockerfile
     container_name: jq_api
     env_file: .env
+    environment:
+      AI_WORKER_URL: http://ai-worker:8000
     ports:
       - "3000:3000"
     depends_on:
@@ -61,6 +63,30 @@ services:
       dockerfile: Dockerfile
     container_name: jq_worker
     env_file: .env
+    environment:
+      AI_WORKER_URL: http://ai-worker:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      ai-worker:
+        condition: service_started
+    networks:
+      - jq_network
+    volumes:
+      - ./services/worker:/app
+      - /app/node_modules
+    command: npm run dev
+
+  ai-worker:
+    build:
+      context: ./services/ai-worker
+      dockerfile: Dockerfile
+    container_name: jq_ai_worker
+    env_file: .env
+    ports:
+      - "8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
@@ -69,7 +95,23 @@ services:
     networks:
       - jq_network
     volumes:
-      - ./services/worker:/app
+      - ./services/ai-worker:/app
+
+  ui:
+    build:
+      context: ./services/ui
+      dockerfile: Dockerfile
+    container_name: jq_ui
+    environment:
+      VITE_API_URL: http://localhost:3000
+    ports:
+      - "5173:5173"
+    depends_on:
+      - api
+    networks:
+      - jq_network
+    volumes:
+      - ./services/ui:/app
       - /app/node_modules
     command: npm run dev
 
